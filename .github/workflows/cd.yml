@@ -1,0 +1,47 @@
+name: CD - Deploy Contínuo (EC2)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Deploy para EC2
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar chave SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/deploy.pem
+          chmod 600 ~/.ssh/deploy.pem
+          ssh-keyscan -H ${{ secrets.EC2_HOST }} >> ~/.ssh/known_hosts
+
+      - name: Deploy via SSH
+        run: |
+          ssh -i ~/.ssh/deploy.pem ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }} << 'ENDSSH'
+            set -e
+            if [ ! -d ~/sunhost-floripa ]; then
+              git clone https://github.com/PedroBarb0sa/Sprint-3m.git ~/sunhost-floripa
+            fi
+            cd ~/sunhost-floripa
+            git fetch origin main
+            git reset --hard origin/main
+            npm ci
+            npm run build
+            pm2 restart sunhost-floripa || pm2 start dist/index.js --name sunhost-floripa
+            pm2 save
+          ENDSSH
+
+      - name: Verificar saúde da aplicação
+        run: |
+          sleep 10
+          curl -f http://${{ secrets.EC2_HOST }}:3001/api/health
+
+      - name: Limpar chave SSH
+        if: always()
+        run: rm -f ~/.ssh/deploy.pem
